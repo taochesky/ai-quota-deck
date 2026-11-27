@@ -7,6 +7,23 @@ export const WIDGET_PROVIDERS = [
   { id: "grok_bot", name: "Grok Bot", stripName: "GB" },
 ];
 
+export function compactProviderName(provider, strip) {
+  return strip ? provider.stripName : provider.name;
+}
+
+// The snapshot still carries results for hidden providers (their schedule and
+// cached rows survive a hide), so the companion filters by preference itself.
+export function visibleProviders(providers, results, hiddenProviders = []) {
+  return providers.filter(
+    ({ id }) =>
+      !hiddenProviders.includes(id) && results[id] && results[id].status !== "not_configured",
+  );
+}
+
+export function isSevenDayWindow(window_) {
+  return window_.window_seconds === 7 * 24 * 60 * 60 || /^weekly\b/i.test(window_.label);
+}
+
 export function compactWindowLabel(window_) {
   const scopedLabel = window_.label.split("·")[1]?.trim();
   if (scopedLabel && !/^gemini$/i.test(scopedLabel)) return scopedLabel;
@@ -34,22 +51,6 @@ export function widgetWindows(providerId, windows = []) {
       .slice()
       .sort((a, b) => (a.window_seconds ?? 0) - (b.window_seconds ?? 0));
   }
-  return windows;
-}
-
-// Grok shows its single seven-day pool; Grok Bot already reports one weekly
-// pool. Antigravity shows the weekly bucket of each of its two pools. The
-// five-hour buckets stay on the dashboard.
-export function widgetWindows(providerId, windows = []) {
-  if (providerId === "grok") {
-    const weekly = windows.filter(isSevenDayWindow);
-    return weekly.length ? weekly.slice(0, 1) : windows;
-  }
-  if (providerId === "grok_bot") {
-    const weekly = windows.filter(isSevenDayWindow);
-    return weekly.length ? weekly.slice(0, 1) : windows.slice(0, 1);
-  }
-  if (providerId === "antigravity") return windows.filter(isSevenDayWindow);
   return windows;
 }
 
