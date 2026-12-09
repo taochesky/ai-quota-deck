@@ -70,6 +70,18 @@ function staleDetails(providerId, quota) {
   return details.join(" · ");
 }
 
+function compactReset(resetsAt) {
+  if (!resetsAt) return "";
+  const remaining = Math.max(0, resetsAt - nowSec());
+  const days = Math.floor(remaining / 86_400);
+  const hours = Math.floor((remaining % 86_400) / 3_600);
+  const minutes = Math.floor((remaining % 3_600) / 60);
+  if (days > 0) {
+    return `${days}d${String(hours).padStart(2, "0")}h`;
+  }
+  return `${hours}:${String(minutes).padStart(2, "0")}`;
+}
+
 function renderMetric(window_) {
   const metric = el("span", `widget-metric ${quotaTone(window_.percent, window_.severity)}`);
   const percent = displayedPercent(window_.percent, preferences.usage_display);
@@ -84,6 +96,10 @@ function renderMetric(window_) {
     el("span", "metric-period", compactWindowLabel(window_)),
     el("span", "metric-value", `${Math.round(percent)}%`),
   );
+  const resetBadge = compactReset(window_.resets_at);
+  if (resetBadge) {
+    metric.append(el("span", "metric-reset", resetBadge));
+  }
   return metric;
 }
 
