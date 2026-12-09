@@ -229,7 +229,10 @@ function stripContentWidth() {
     },
     0,
   );
-  const controlsWidth = horizontalExtras(dragHandleEl) + visibleChildrenWidth(dragHandleEl);
+  const controlsWidth =
+    getComputedStyle(dragHandleEl).display === "none"
+      ? 0
+      : horizontalExtras(dragHandleEl) + visibleChildrenWidth(dragHandleEl);
   return Math.ceil(
     providerWidth +
       controlsWidth +
@@ -297,6 +300,23 @@ widgetEl.addEventListener("dblclick", (event) => {
   // vanish. Widget keeps the convenient header shortcut.
   if (preferences.strip || !event.target.closest(".widget-head")) return;
   void invoke("open_dashboard");
+});
+
+let stripControlsOpen = false;
+function setStripControlsOpen(open) {
+  stripControlsOpen = Boolean(open);
+  document.documentElement.dataset.stripControls = stripControlsOpen.toString();
+  scheduleResize();
+}
+
+widgetEl.addEventListener("contextmenu", (event) => {
+  if (!preferences.strip) return;
+  event.preventDefault();
+  setStripControlsOpen(!stripControlsOpen);
+});
+
+window.addEventListener("blur", () => {
+  if (stripControlsOpen) setStripControlsOpen(false);
 });
 
 openDashboardEl.addEventListener("click", () => void invoke("open_dashboard"));
