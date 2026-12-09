@@ -11,6 +11,8 @@
   --warning: #d88700;
   --critical: #e74c3c;
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --pill-bg: rgba(44, 62, 80, 0.09);
+  --pill-text: #4a5a6a;
 }
 
 :root[data-theme="dark"] {
@@ -23,6 +25,8 @@
   --rule: rgba(255, 255, 255, 0.08);
   --hover: rgba(255, 255, 255, 0.12);
   --warning: #f39c12;
+  --pill-bg: rgba(255, 255, 255, 0.09);
+  --pill-text: #c2cdd1;
 }
 
 * {
@@ -328,4 +332,23 @@ body {
   .widget {
     backdrop-filter: none;
   }
+}
+
+.metric-reset {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--pill-bg);
+  color: var(--pill-text);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+:root[data-mode="strip"] .widget-metric {
+  align-items: center;
 }
