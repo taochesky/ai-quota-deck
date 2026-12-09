@@ -352,3 +352,7 @@ body {
 :root[data-mode="strip"] .widget-metric {
   align-items: center;
 }
+
+:root[data-mode="strip"]:not([data-strip-controls="true"]) .widget-head {
+  display: none;
+}
