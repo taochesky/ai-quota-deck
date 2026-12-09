@@ -79,7 +79,22 @@ function compactReset(resetsAt) {
   if (days > 0) {
     return `${days}d${String(hours).padStart(2, "0")}h`;
   }
-  return `${hours}:${String(minutes).padStart(2, "0")}`;
+  if (hours > 0) {
+    return `${hours}h${String(minutes).padStart(2, "0")}m`;
+  }
+  return `${minutes}m`;
+}
+
+function resetProgressPercent(window_) {
+  if (!window_.resets_at) return 0;
+  const remaining = Math.max(0, window_.resets_at - nowSec());
+  const total =
+    window_.window_seconds && window_.window_seconds > 0
+      ? window_.window_seconds
+      : /^weekly\b/i.test(window_.label)
+        ? 7 * 86_400
+        : 5 * 3_600;
+  return Math.min(100, Math.max(0, (remaining / total) * 100));
 }
 
 function renderMetric(window_) {
@@ -98,7 +113,9 @@ function renderMetric(window_) {
   );
   const resetBadge = compactReset(window_.resets_at);
   if (resetBadge) {
-    metric.append(el("span", "metric-reset", resetBadge));
+    const pill = el("span", "metric-reset", resetBadge);
+    pill.style.setProperty("--reset-pct", `${resetProgressPercent(window_).toFixed(1)}%`);
+    metric.append(pill);
   }
   return metric;
 }
@@ -148,7 +165,7 @@ function scheduleResize() {
     resizeFrame = null;
     const width = preferences.strip ? stripContentWidth() : widgetContentWidth();
     const height = preferences.strip
-      ? 40
+      ? 44
       : Math.ceil(widgetEl.getBoundingClientRect().height + 12);
     void invoke("resize_widget", { width, height }).catch(() => {});
   });
@@ -185,16 +202,34 @@ function visibleChildrenWidth(node) {
   }, Math.max(0, children.length - 1) * gap);
 }
 
+function metricItemWidth(metric) {
+  const children = [...metric.children].filter(
+    (child) => getComputedStyle(child).display !== "none",
+  );
+  if (!children.length) {
+    return Math.max(metric.scrollWidth, metric.getBoundingClientRect().width);
+  }
+  if (getComputedStyle(metric).flexDirection === "column") {
+    return Math.max(
+      ...children.map((child) => {
+        const s = getComputedStyle(child);
+        return (
+          Math.max(child.scrollWidth, child.getBoundingClientRect().width) +
+          number(s.marginLeft) +
+          number(s.marginRight)
+        );
+      }),
+    );
+  }
+  return visibleChildrenWidth(metric);
+}
+
 function metricsWidth(metrics) {
   const metricsStyle = getComputedStyle(metrics);
   const metricsNodes = [...metrics.children];
   const gap = number(metricsStyle.columnGap || metricsStyle.gap);
   return metricsNodes.reduce(
-    (total, metric) =>
-      total +
-      (metric.children.length
-        ? visibleChildrenWidth(metric)
-        : Math.max(metric.scrollWidth, metric.getBoundingClientRect().width)),
+    (total, metric) => total + metricItemWidth(metric),
     Math.max(0, metricsNodes.length - 1) * gap,
   );
 }
