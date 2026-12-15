@@ -394,3 +394,7 @@ body {
 :root[data-mode="strip"]:not([data-strip-controls="true"]) .widget-head {
   display: none;
 }
+
+:root[data-mode="strip"] .widget-provider.cached {
+  opacity: 1;
+}
