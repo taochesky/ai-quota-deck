@@ -10,14 +10,17 @@ use crate::widget::{self, DisplayMode, WidgetPreferences, WidgetState, WINDOW_LA
 use std::{mem::size_of, thread, time::Duration};
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, RECT},
+    Foundation::{HWND, LPARAM, POINT, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON},
         WindowsAndMessaging::{
-            EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowRect,
-            IsWindowVisible, SetWindowPos, ShowWindowAsync, GW_HWNDPREV, HWND_TOPMOST,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
+            AppendMenuW, CreatePopupMenu, DestroyMenu, EnumWindows, GetClassNameW, GetCursorPos,
+            GetForegroundWindow, GetWindow, GetWindowRect, IsWindowVisible, SetForegroundWindow,
+            SetWindowPos, ShowWindowAsync, TrackPopupMenuEx, GW_HWNDPREV, HWND_TOPMOST,
+            MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON,
         },
     },
 };
@@ -302,6 +305,78 @@ fn raise_without_activation(hwnd: HWND) -> bool {
     }) != 0
 }
 
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+pub fn popup_context_menu(
+    window: &WebviewWindow,
+    preferences: &WidgetPreferences,
+) -> Result<Option<&'static str>, String> {
+    let hwnd = native_hwnd(window)?;
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return Err("CreatePopupMenu failed".to_string());
+        }
+        let sub = CreatePopupMenu();
+        if sub.is_null() {
+            DestroyMenu(menu);
+            return Err("CreatePopupMenu submenu failed".to_string());
+        }
+
+        let flag = |checked: bool| MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+
+        let t_top = to_wide("总是置顶");
+        let t_lock = to_wide("锁定窗口位置");
+        let t_pen = to_wide("鼠标穿透");
+        let t_border = to_wide("允许超出屏幕边界");
+        let t_full = to_wide("有程序全屏运行时隐藏主窗口");
+        AppendMenuW(sub, flag(preferences.always_on_top), 101, t_top.as_ptr());
+        AppendMenuW(sub, flag(preferences.locked), 102, t_lock.as_ptr());
+        AppendMenuW(sub, flag(preferences.mouse_penetrate), 103, t_pen.as_ptr());
+        AppendMenuW(sub, flag(preferences.allow_out_of_border), 104, t_border.as_ptr());
+        AppendMenuW(sub, flag(preferences.hide_on_fullscreen), 105, t_full.as_ptr());
+
+        let t_open = to_wide("打开主面板");
+        let t_overlay = to_wide("任务栏置顶模式");
+        let t_opts = to_wide("选项");
+        let t_hide = to_wide("隐藏状态条");
+        AppendMenuW(menu, MF_STRING, 1, t_open.as_ptr());
+        AppendMenuW(menu, flag(preferences.taskbar_overlay), 2, t_overlay.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(menu, MF_POPUP, sub as usize, t_opts.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(menu, MF_STRING, 3, t_hide.as_ptr());
+
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenuEx(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+            pt.x,
+            pt.y,
+            hwnd,
+            std::ptr::null(),
+        );
+        DestroyMenu(menu);
+
+        let action = match cmd {
+            1 => Some("open"),
+            2 => Some("toggle-taskbar-overlay"),
+            3 => Some("hide-companion"),
+            101 => Some("opt-always-on-top"),
+            102 => Some("widget-locked"),
+            103 => Some("opt-mouse-penetrate"),
+            104 => Some("opt-allow-out-of-border"),
+            105 => Some("opt-hide-on-fullscreen"),
+            _ => None,
+        };
+        Ok(action)
+    }
+}
+
 pub fn snap_with_preferences(
     app: &AppHandle,
     state: &WidgetState,
@@ -339,7 +414,10 @@ pub fn watch(app: AppHandle) {
                 thread::sleep(INACTIVE_CHECK_INTERVAL);
                 continue;
             };
-            let active = preferences.mode() == DisplayMode::Strip && preferences.taskbar_overlay;
+            let active = preferences.visible
+                && (preferences.always_on_top
+                    || preferences.taskbar_overlay
+                    || preferences.hide_on_fullscreen);
             let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
                 thread::sleep(INACTIVE_CHECK_INTERVAL);
                 continue;
@@ -369,7 +447,7 @@ pub fn watch(app: AppHandle) {
                 continue;
             };
             let foreground = unsafe { GetForegroundWindow() };
-            let should_hide = !taskbar_is_exposed(taskbar)
+            let should_hide = (preferences.taskbar_overlay && !taskbar_is_exposed(taskbar))
                 || (preferences.hide_on_fullscreen
                     && foreground_is_fullscreen(foreground, hwnd, taskbar, &taskbars));
 
@@ -390,7 +468,11 @@ pub fn watch(app: AppHandle) {
                 }
             }
 
-            if !preferences.allow_out_of_border && !left_button_down() {
+            if preferences.mode() == DisplayMode::Strip
+                && preferences.taskbar_overlay
+                && !preferences.allow_out_of_border
+                && !left_button_down()
+            {
                 let position = snapped_position(bounds, taskbar.bounds);
                 if (bounds.left, bounds.top) != (position.x, position.y) {
                     let _ = widget::move_strip_for_taskbar(&window, &state, position);
