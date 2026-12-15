@@ -24,7 +24,7 @@ const MAX_WIDGET_HEIGHT: f64 = 360.0;
 const DEFAULT_STRIP_WIDTH: f64 = 560.0;
 const MIN_STRIP_WIDTH: f64 = 300.0;
 const MAX_STRIP_WIDTH: f64 = 900.0;
-const STRIP_HEIGHT: f64 = 40.0;
+const STRIP_HEIGHT: f64 = 44.0;
 const SCREEN_MARGIN: i32 = 24;
 const USER_DRAG_WINDOW: Duration = Duration::from_secs(30);
 const PROGRAMMATIC_MOVE_WINDOW: Duration = Duration::from_secs(5);
@@ -67,7 +67,11 @@ impl UsageDisplay {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct WidgetPreferences {
     pub visible: bool,
@@ -78,8 +82,34 @@ pub struct WidgetPreferences {
     pub strip_x: Option<i32>,
     pub strip_y: Option<i32>,
     pub taskbar_overlay: bool,
+    #[serde(default = "default_true")]
+    pub always_on_top: bool,
+    pub mouse_penetrate: bool,
+    pub allow_out_of_border: bool,
+    pub hide_on_fullscreen: bool,
     pub hidden_providers: Vec<String>,
     pub usage_display: UsageDisplay,
+}
+
+impl Default for WidgetPreferences {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            locked: false,
+            strip: false,
+            x: None,
+            y: None,
+            strip_x: None,
+            strip_y: None,
+            taskbar_overlay: false,
+            always_on_top: true,
+            mouse_penetrate: false,
+            allow_out_of_border: false,
+            hide_on_fullscreen: false,
+            hidden_providers: Vec::new(),
+            usage_display: UsageDisplay::default(),
+        }
+    }
 }
 
 impl WidgetPreferences {
@@ -383,6 +413,11 @@ fn place_on_screen(
     window: &WebviewWindow,
     preferences: &WidgetPreferences,
 ) -> Result<PhysicalPosition<i32>, String> {
+    if preferences.allow_out_of_border {
+        if let Some(saved) = saved_position(preferences) {
+            return Ok(saved);
+        }
+    }
     let window_size = window.outer_size().map_err(|error| error.to_string())?;
     let (screens, primary) = screens(window)?;
     clamped_position(saved_position(preferences), window_size, &screens, primary)
@@ -413,6 +448,11 @@ fn initial_size(preferences: &WidgetPreferences) -> LogicalSize<f64> {
     }
 }
 
+pub fn apply_window_flags(window: &WebviewWindow, preferences: &WidgetPreferences) {
+    let _ = window.set_always_on_top(preferences.always_on_top);
+    let _ = window.set_ignore_cursor_events(preferences.mouse_penetrate);
+}
+
 pub fn apply(app: &AppHandle, state: &WidgetState) -> Result<WidgetPreferences, String> {
     let window = app
         .get_webview_window(WINDOW_LABEL)
@@ -436,6 +476,7 @@ pub fn apply(app: &AppHandle, state: &WidgetState) -> Result<WidgetPreferences, 
         window
             .set_position(position)
             .map_err(|error| error.to_string())?;
+        apply_window_flags(&window, &preferences);
         window.show().map_err(|error| error.to_string())
     })();
     state.suspend_position_updates(false);
@@ -478,6 +519,60 @@ pub fn set_locked(
 ) -> Result<WidgetPreferences, String> {
     let mut preferences = state.snapshot()?;
     preferences.locked = locked;
+    let preferences = state.replace(preferences)?;
+    emit_preferences(app, &preferences);
+    Ok(preferences)
+}
+
+pub fn set_always_on_top(
+    app: &AppHandle,
+    state: &WidgetState,
+    enabled: bool,
+) -> Result<WidgetPreferences, String> {
+    let mut preferences = state.snapshot()?;
+    preferences.always_on_top = enabled;
+    let preferences = state.replace(preferences)?;
+    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+        apply_window_flags(&window, &preferences);
+    }
+    emit_preferences(app, &preferences);
+    Ok(preferences)
+}
+
+pub fn set_mouse_penetrate(
+    app: &AppHandle,
+    state: &WidgetState,
+    enabled: bool,
+) -> Result<WidgetPreferences, String> {
+    let mut preferences = state.snapshot()?;
+    preferences.mouse_penetrate = enabled;
+    let preferences = state.replace(preferences)?;
+    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+        apply_window_flags(&window, &preferences);
+    }
+    emit_preferences(app, &preferences);
+    Ok(preferences)
+}
+
+pub fn set_allow_out_of_border(
+    app: &AppHandle,
+    state: &WidgetState,
+    enabled: bool,
+) -> Result<WidgetPreferences, String> {
+    let mut preferences = state.snapshot()?;
+    preferences.allow_out_of_border = enabled;
+    let preferences = state.replace(preferences)?;
+    emit_preferences(app, &preferences);
+    Ok(preferences)
+}
+
+pub fn set_hide_on_fullscreen(
+    app: &AppHandle,
+    state: &WidgetState,
+    enabled: bool,
+) -> Result<WidgetPreferences, String> {
+    let mut preferences = state.snapshot()?;
+    preferences.hide_on_fullscreen = enabled;
     let preferences = state.replace(preferences)?;
     emit_preferences(app, &preferences);
     Ok(preferences)
@@ -553,7 +648,7 @@ pub fn start_dragging(window: &WebviewWindow, state: &WidgetState) -> Result<(),
         return Err("only the companion window can use the drag command".to_string());
     }
     let preferences = state.snapshot()?;
-    if !preferences.strip && preferences.locked {
+    if preferences.locked {
         return Err("unlock the widget before moving it".to_string());
     }
     state.begin_user_drag()?;
