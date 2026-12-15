@@ -238,7 +238,12 @@ fn fullscreen_geometry(bounds: ScreenRect, monitor: ScreenRect, above_taskbar: b
     above_taskbar && bounds.covers(monitor, FULLSCREEN_TOLERANCE)
 }
 
-fn foreground_is_fullscreen(foreground: HWND, own: HWND, taskbars: &[Taskbar]) -> bool {
+fn foreground_is_fullscreen(
+    foreground: HWND,
+    own: HWND,
+    target_taskbar: &Taskbar,
+    taskbars: &[Taskbar],
+) -> bool {
     if foreground.is_null()
         || foreground == own
         || taskbars.iter().any(|taskbar| taskbar.hwnd == foreground)
@@ -249,10 +254,14 @@ fn foreground_is_fullscreen(foreground: HWND, own: HWND, taskbars: &[Taskbar]) -
     let (Some(bounds), Some(monitor)) = (window_rect(foreground), monitor_rect(foreground)) else {
         return false;
     };
-    let Some(taskbar) = taskbars.iter().find(|taskbar| taskbar.monitor == monitor) else {
+    if monitor != target_taskbar.monitor {
         return false;
-    };
-    fullscreen_geometry(bounds, monitor, window_is_above(foreground, taskbar.hwnd))
+    }
+    fullscreen_geometry(
+        bounds,
+        monitor,
+        window_is_above(foreground, target_taskbar.hwnd),
+    )
 }
 
 fn window_is_above(upper: HWND, lower: HWND) -> bool {
@@ -309,11 +318,13 @@ pub fn snap_with_preferences(
     let taskbars = taskbars();
     let taskbar = nearest_taskbar(&taskbars, bounds)
         .ok_or_else(|| "Windows did not report an available taskbar".to_string())?;
-    let position = snapped_position(bounds, taskbar.bounds);
-    if (bounds.left, bounds.top) != (position.x, position.y) {
-        widget::move_strip_for_taskbar(&window, state, position)?;
+    if !preferences.allow_out_of_border {
+        let position = snapped_position(bounds, taskbar.bounds);
+        if (bounds.left, bounds.top) != (position.x, position.y) {
+            widget::move_strip_for_taskbar(&window, state, position)?;
+        }
     }
-    if !raise_without_activation(hwnd) {
+    if preferences.always_on_top && !raise_without_activation(hwnd) {
         return Err("Windows could not place the Strip above the taskbar".to_string());
     }
     Ok(())
@@ -359,7 +370,8 @@ pub fn watch(app: AppHandle) {
             };
             let foreground = unsafe { GetForegroundWindow() };
             let should_hide = !taskbar_is_exposed(taskbar)
-                || foreground_is_fullscreen(foreground, hwnd, &taskbars);
+                || (preferences.hide_on_fullscreen
+                    && foreground_is_fullscreen(foreground, hwnd, taskbar, &taskbars));
 
             if should_hide {
                 if !hidden_by_overlay {
@@ -373,16 +385,19 @@ pub fn watch(app: AppHandle) {
             if hidden_by_overlay {
                 set_visible_without_activation(hwnd, true);
                 hidden_by_overlay = false;
+                if preferences.always_on_top {
+                    let _ = raise_without_activation(hwnd);
+                }
             }
 
-            if !left_button_down() {
+            if !preferences.allow_out_of_border && !left_button_down() {
                 let position = snapped_position(bounds, taskbar.bounds);
                 if (bounds.left, bounds.top) != (position.x, position.y) {
                     let _ = widget::move_strip_for_taskbar(&window, &state, position);
                 }
             }
 
-            if window_is_above(taskbar.hwnd, hwnd) {
+            if preferences.always_on_top && window_is_above(taskbar.hwnd, hwnd) {
                 let _ = raise_without_activation(hwnd);
             }
             thread::sleep(ACTIVE_CHECK_INTERVAL);
