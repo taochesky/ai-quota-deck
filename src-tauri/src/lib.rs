@@ -250,87 +250,13 @@ fn show_widget_context_menu(
     state: State<'_, widget::WidgetState>,
 ) -> Result<(), String> {
     let preferences = state.snapshot()?;
-    let open = MenuItem::with_id(&app, "open", "打开主面板", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let taskbar_overlay = CheckMenuItem::with_id(
-        &app,
-        "toggle-taskbar-overlay",
-        "任务栏置顶模式",
-        true,
-        preferences.taskbar_overlay,
-        None::<&str>,
-    )
-    .map_err(|e| e.to_string())?;
-    let opt_top = CheckMenuItem::with_id(
-        &app,
-        "opt-always-on-top",
-        "总是置顶",
-        true,
-        preferences.always_on_top,
-        None::<&str>,
-    )
-    .map_err(|e| e.to_string())?;
-    let opt_lock = CheckMenuItem::with_id(
-        &app,
-        "widget-locked",
-        "锁定窗口位置",
-        true,
-        preferences.locked,
-        None::<&str>,
-    )
-    .map_err(|e| e.to_string())?;
-    let opt_penetrate = CheckMenuItem::with_id(
-        &app,
-        "opt-mouse-penetrate",
-        "鼠标穿透",
-        true,
-        preferences.mouse_penetrate,
-        None::<&str>,
-    )
-    .map_err(|e| e.to_string())?;
-    let opt_border = CheckMenuItem::with_id(
-        &app,
-        "opt-allow-out-of-border",
-        "允许超出屏幕边界",
-        true,
-        preferences.allow_out_of_border,
-        None::<&str>,
-    )
-    .map_err(|e| e.to_string())?;
-    let opt_fullscreen = CheckMenuItem::with_id(
-        &app,
-        "opt-hide-on-fullscreen",
-        "有程序全屏运行时隐藏主窗口",
-        true,
-        preferences.hide_on_fullscreen,
-        None::<&str>,
-    )
-    .map_err(|e| e.to_string())?;
-    let options = Submenu::with_items(
-        &app,
-        "选项",
-        true,
-        &[
-            &opt_top,
-            &opt_lock,
-            &opt_penetrate,
-            &opt_border,
-            &opt_fullscreen,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    let hide = MenuItem::with_id(&app, "hide-companion", "隐藏状态条", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let sep1 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
-    let sep2 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
-    let menu = Menu::with_items(&app, &[&open, &taskbar_overlay, &sep1, &options, &sep2, &hide])
-        .map_err(|e| e.to_string())?;
-    if let Some(menu_state) = app.try_state::<WidgetMenuState>() {
-        if let Ok(mut slot) = menu_state.popup.lock() {
-            *slot = Some(menu.clone());
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(action) = taskbar_overlay::popup_context_menu(&window, &preferences)? {
+            let _ = handle_option_menu_event(&app, action);
         }
     }
-    window.popup_menu(&menu).map_err(|e| e.to_string())
+    Ok(())
 }
 
 #[cfg(desktop)]
