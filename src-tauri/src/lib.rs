@@ -17,7 +17,7 @@ mod widget;
 
 use quota::ProviderQuota;
 use tauri::{
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, State, WebviewWindow, WindowEvent,
 };
@@ -29,6 +29,10 @@ struct WidgetMenuState {
     widget: CheckMenuItem<tauri::Wry>,
     strip: CheckMenuItem<tauri::Wry>,
     locked: CheckMenuItem<tauri::Wry>,
+    always_on_top: CheckMenuItem<tauri::Wry>,
+    mouse_penetrate: CheckMenuItem<tauri::Wry>,
+    allow_out_of_border: CheckMenuItem<tauri::Wry>,
+    hide_on_fullscreen: CheckMenuItem<tauri::Wry>,
 }
 
 pub fn run_native_host_if_requested() -> bool {
@@ -109,6 +113,14 @@ fn sync_widget_menu(app: &AppHandle, preferences: &widget::WidgetPreferences) {
             .strip
             .set_checked(preferences.mode() == widget::DisplayMode::Strip);
         let _ = menu.locked.set_checked(preferences.locked);
+        let _ = menu.always_on_top.set_checked(preferences.always_on_top);
+        let _ = menu.mouse_penetrate.set_checked(preferences.mouse_penetrate);
+        let _ = menu
+            .allow_out_of_border
+            .set_checked(preferences.allow_out_of_border);
+        let _ = menu
+            .hide_on_fullscreen
+            .set_checked(preferences.hide_on_fullscreen);
     }
 }
 
@@ -229,6 +241,147 @@ fn open_dashboard(app: AppHandle, state: State<'_, widget::WidgetState>) {
     }
 }
 
+#[tauri::command]
+fn show_widget_context_menu(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, widget::WidgetState>,
+) -> Result<(), String> {
+    let preferences = state.snapshot()?;
+    let open = MenuItem::with_id(&app, "open", "打开主面板", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let taskbar_overlay = CheckMenuItem::with_id(
+        &app,
+        "toggle-taskbar-overlay",
+        "任务栏置顶模式",
+        true,
+        preferences.taskbar_overlay,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let opt_top = CheckMenuItem::with_id(
+        &app,
+        "opt-always-on-top",
+        "总是置顶",
+        true,
+        preferences.always_on_top,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let opt_lock = CheckMenuItem::with_id(
+        &app,
+        "widget-locked",
+        "锁定窗口位置",
+        true,
+        preferences.locked,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let opt_penetrate = CheckMenuItem::with_id(
+        &app,
+        "opt-mouse-penetrate",
+        "鼠标穿透",
+        true,
+        preferences.mouse_penetrate,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let opt_border = CheckMenuItem::with_id(
+        &app,
+        "opt-allow-out-of-border",
+        "允许超出屏幕边界",
+        true,
+        preferences.allow_out_of_border,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let opt_fullscreen = CheckMenuItem::with_id(
+        &app,
+        "opt-hide-on-fullscreen",
+        "有程序全屏运行时隐藏主窗口",
+        true,
+        preferences.hide_on_fullscreen,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let options = Submenu::with_items(
+        &app,
+        "选项",
+        true,
+        &[
+            &opt_top,
+            &opt_lock,
+            &opt_penetrate,
+            &opt_border,
+            &opt_fullscreen,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    let hide = MenuItem::with_id(&app, "hide-companion", "隐藏状态条", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let sep1 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
+    let sep2 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
+    let menu = Menu::with_items(&app, &[&open, &taskbar_overlay, &sep1, &options, &sep2, &hide])
+        .map_err(|e| e.to_string())?;
+    window.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
+#[cfg(desktop)]
+fn handle_option_menu_event(app: &AppHandle, id: &str) -> bool {
+    let state = app.state::<widget::WidgetState>();
+    let Ok(preferences) = state.snapshot() else {
+        return false;
+    };
+    match id {
+        "open" => {
+            if let Err(error) = switch_display_mode(app, &state, "dashboard") {
+                eprintln!("dashboard mode update failed: {error}");
+                show_dashboard(app);
+            }
+            true
+        }
+        "hide-companion" => {
+            let _ = update_display_mode(app, &state, "dashboard");
+            true
+        }
+        "toggle-taskbar-overlay" => {
+            if let Ok(updated) = widget::set_taskbar_overlay(app, &state, !preferences.taskbar_overlay) {
+                sync_widget_menu(app, &updated);
+            }
+            true
+        }
+        "widget-locked" => {
+            let _ = update_widget_lock(app, &state, !preferences.locked);
+            true
+        }
+        "opt-always-on-top" => {
+            if let Ok(updated) = widget::set_always_on_top(app, &state, !preferences.always_on_top) {
+                sync_widget_menu(app, &updated);
+            }
+            true
+        }
+        "opt-mouse-penetrate" => {
+            if let Ok(updated) = widget::set_mouse_penetrate(app, &state, !preferences.mouse_penetrate) {
+                sync_widget_menu(app, &updated);
+            }
+            true
+        }
+        "opt-allow-out-of-border" => {
+            if let Ok(updated) = widget::set_allow_out_of_border(app, &state, !preferences.allow_out_of_border) {
+                sync_widget_menu(app, &updated);
+            }
+            true
+        }
+        "opt-hide-on-fullscreen" => {
+            if let Ok(updated) = widget::set_hide_on_fullscreen(app, &state, !preferences.hide_on_fullscreen) {
+                sync_widget_menu(app, &updated);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 fn show_dashboard(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
@@ -277,13 +430,57 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         strip_visible,
         None::<&str>,
     )?;
+    let opt_always_on_top = CheckMenuItem::with_id(
+        app,
+        "opt-always-on-top",
+        "总是置顶",
+        true,
+        widget_preferences.always_on_top,
+        None::<&str>,
+    )?;
     let widget_locked = CheckMenuItem::with_id(
         app,
         "widget-locked",
-        "Lock widget position",
+        "锁定窗口位置",
         true,
         widget_preferences.locked,
         None::<&str>,
+    )?;
+    let opt_mouse_penetrate = CheckMenuItem::with_id(
+        app,
+        "opt-mouse-penetrate",
+        "鼠标穿透",
+        true,
+        widget_preferences.mouse_penetrate,
+        None::<&str>,
+    )?;
+    let opt_allow_out_of_border = CheckMenuItem::with_id(
+        app,
+        "opt-allow-out-of-border",
+        "允许超出屏幕边界",
+        true,
+        widget_preferences.allow_out_of_border,
+        None::<&str>,
+    )?;
+    let opt_hide_on_fullscreen = CheckMenuItem::with_id(
+        app,
+        "opt-hide-on-fullscreen",
+        "有程序全屏运行时隐藏主窗口",
+        true,
+        widget_preferences.hide_on_fullscreen,
+        None::<&str>,
+    )?;
+    let options_menu = Submenu::with_items(
+        app,
+        "选项",
+        true,
+        &[
+            &opt_always_on_top,
+            &widget_locked,
+            &opt_mouse_penetrate,
+            &opt_allow_out_of_border,
+            &opt_hide_on_fullscreen,
+        ],
     )?;
     let launch_at_startup = CheckMenuItem::with_id(
         app,
@@ -301,7 +498,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::separator(app)?,
             &show_widget,
             &show_strip,
-            &widget_locked,
+            &options_menu,
             &PredefinedMenuItem::separator(app)?,
             &launch_at_startup,
             &PredefinedMenuItem::separator(app)?,
@@ -313,6 +510,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         widget: show_widget.clone(),
         strip: show_strip.clone(),
         locked: widget_locked.clone(),
+        always_on_top: opt_always_on_top.clone(),
+        mouse_penetrate: opt_mouse_penetrate.clone(),
+        allow_out_of_border: opt_allow_out_of_border.clone(),
+        hide_on_fullscreen: opt_hide_on_fullscreen.clone(),
     });
 
     TrayIconBuilder::with_id("main-tray")
@@ -321,56 +522,52 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         // Left click toggles the dashboard, so the menu belongs on right click only.
         .show_menu_on_left_click(false)
-        .on_menu_event(move |app, event| match event.id.as_ref() {
-            "open" => show_dashboard(app),
-            "show-widget" => {
-                let state = app.state::<widget::WidgetState>();
-                if let Ok(preferences) = state.snapshot() {
-                    let result = if preferences.mode() == widget::DisplayMode::Widget {
-                        update_display_mode(app, &state, "dashboard")
-                    } else {
-                        switch_display_mode(app, &state, "widget")
-                    };
-                    if let Err(error) = result {
-                        eprintln!("widget mode update failed: {error}");
+        .on_menu_event(move |app, event| {
+            if handle_option_menu_event(app, event.id().as_ref()) {
+                return;
+            }
+            match event.id.as_ref() {
+                "show-widget" => {
+                    let state = app.state::<widget::WidgetState>();
+                    if let Ok(preferences) = state.snapshot() {
+                        let result = if preferences.mode() == widget::DisplayMode::Widget {
+                            update_display_mode(app, &state, "dashboard")
+                        } else {
+                            switch_display_mode(app, &state, "widget")
+                        };
+                        if let Err(error) = result {
+                            eprintln!("widget mode update failed: {error}");
+                        }
                     }
                 }
-            }
-            "show-strip" => {
-                let state = app.state::<widget::WidgetState>();
-                if let Ok(preferences) = state.snapshot() {
-                    let result = if preferences.mode() == widget::DisplayMode::Strip {
-                        update_display_mode(app, &state, "dashboard")
-                    } else {
-                        switch_display_mode(app, &state, "strip")
-                    };
-                    if let Err(error) = result {
-                        eprintln!("strip mode update failed: {error}");
+                "show-strip" => {
+                    let state = app.state::<widget::WidgetState>();
+                    if let Ok(preferences) = state.snapshot() {
+                        let result = if preferences.mode() == widget::DisplayMode::Strip {
+                            update_display_mode(app, &state, "dashboard")
+                        } else {
+                            switch_display_mode(app, &state, "strip")
+                        };
+                        if let Err(error) = result {
+                            eprintln!("strip mode update failed: {error}");
+                        }
                     }
                 }
-            }
-            "widget-locked" => {
-                let state = app.state::<widget::WidgetState>();
-                if let Ok(preferences) = state.snapshot() {
-                    if let Err(error) = update_widget_lock(app, &state, !preferences.locked) {
-                        eprintln!("widget lock update failed: {error}");
+                "launch-at-startup" => {
+                    let enable = !startup::enabled();
+                    match startup::set_enabled(enable) {
+                        Ok(()) => {
+                            let _ = startup_toggle.set_checked(enable);
+                        }
+                        Err(error) => {
+                            eprintln!("launch at startup update failed: {error}");
+                            let _ = startup_toggle.set_checked(startup::enabled());
+                        }
                     }
                 }
+                "quit" => app.exit(0),
+                _ => {}
             }
-            "launch-at-startup" => {
-                let enable = !startup::enabled();
-                match startup::set_enabled(enable) {
-                    Ok(()) => {
-                        let _ = startup_toggle.set_checked(enable);
-                    }
-                    Err(error) => {
-                        eprintln!("launch at startup update failed: {error}");
-                        let _ = startup_toggle.set_checked(startup::enabled());
-                    }
-                }
-            }
-            "quit" => app.exit(0),
-            _ => {}
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -403,6 +600,9 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .manage(widget::WidgetState::load())
+        .on_menu_event(|app, event| {
+            let _ = handle_option_menu_event(app, event.id().as_ref());
+        })
         .setup(|app| {
             #[cfg(desktop)]
             {
@@ -487,7 +687,8 @@ pub fn run() {
             set_taskbar_overlay,
             set_provider_hidden,
             set_usage_display,
-            open_dashboard
+            open_dashboard,
+            show_widget_context_menu
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
