@@ -16,6 +16,7 @@ mod taskbar_overlay;
 mod widget;
 
 use quota::ProviderQuota;
+use std::sync::Mutex;
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -33,6 +34,7 @@ struct WidgetMenuState {
     mouse_penetrate: CheckMenuItem<tauri::Wry>,
     allow_out_of_border: CheckMenuItem<tauri::Wry>,
     hide_on_fullscreen: CheckMenuItem<tauri::Wry>,
+    popup: Mutex<Option<Menu<tauri::Wry>>>,
 }
 
 pub fn run_native_host_if_requested() -> bool {
@@ -323,6 +325,11 @@ fn show_widget_context_menu(
     let sep2 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
     let menu = Menu::with_items(&app, &[&open, &taskbar_overlay, &sep1, &options, &sep2, &hide])
         .map_err(|e| e.to_string())?;
+    if let Some(menu_state) = app.try_state::<WidgetMenuState>() {
+        if let Ok(mut slot) = menu_state.popup.lock() {
+            *slot = Some(menu.clone());
+        }
+    }
     window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
@@ -514,6 +521,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         mouse_penetrate: opt_mouse_penetrate.clone(),
         allow_out_of_border: opt_allow_out_of_border.clone(),
         hide_on_fullscreen: opt_hide_on_fullscreen.clone(),
+        popup: Mutex::new(None),
     });
 
     TrayIconBuilder::with_id("main-tray")
@@ -600,9 +608,6 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .manage(widget::WidgetState::load())
-        .on_menu_event(|app, event| {
-            let _ = handle_option_menu_event(app, event.id().as_ref());
-        })
         .setup(|app| {
             #[cfg(desktop)]
             {
@@ -642,6 +647,12 @@ pub fn run() {
             // requests made against five undocumented endpoints.
 
             Ok(())
+        })
+        .on_menu_event(|app, event| {
+            #[cfg(desktop)]
+            {
+                let _ = handle_option_menu_event(app, event.id().as_ref());
+            }
         })
         // Closing the window returns the deck to the tray instead of exiting —
         // it has to keep polling to be worth having.
