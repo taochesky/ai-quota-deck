@@ -319,7 +319,7 @@ function applyPreferences(next) {
 widgetEl.addEventListener("pointerdown", (event) => {
   if (
     event.button !== 0 ||
-    (!preferences.strip && preferences.locked) ||
+    preferences.locked ||
     (!preferences.strip && !event.target.closest(".widget-head")) ||
     event.target.closest("button")
   )
@@ -337,21 +337,9 @@ widgetEl.addEventListener("dblclick", (event) => {
   void invoke("open_dashboard");
 });
 
-let stripControlsOpen = false;
-function setStripControlsOpen(open) {
-  stripControlsOpen = Boolean(open);
-  document.documentElement.dataset.stripControls = stripControlsOpen.toString();
-  scheduleResize();
-}
-
-widgetEl.addEventListener("contextmenu", (event) => {
-  if (!preferences.strip) return;
+document.addEventListener("contextmenu", (event) => {
   event.preventDefault();
-  setStripControlsOpen(!stripControlsOpen);
-});
-
-window.addEventListener("blur", () => {
-  if (stripControlsOpen) setStripControlsOpen(false);
+  void invoke("show_widget_context_menu").catch(() => {});
 });
 
 openDashboardEl.addEventListener("click", () => void invoke("open_dashboard"));
