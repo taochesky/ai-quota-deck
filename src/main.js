@@ -105,6 +105,11 @@ let widgetPreferences = {
   strip: false,
   hidden_providers: [],
   usage_display: "used",
+  taskbar_overlay: false,
+  always_on_top: true,
+  mouse_penetrate: false,
+  allow_out_of_border: false,
+  hide_on_fullscreen: false,
 };
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -448,6 +453,7 @@ function renderProviderControls(missingProviders) {
   }
   panel.append(list);
   panel.append(renderUsageDisplay());
+  panel.append(renderWindowOptionsControl());
   if (bridgePath && missingProviders.some(({ optional }) => optional)) {
     panel.append(renderBridgeHelp());
   }
@@ -501,6 +507,47 @@ async function setUsageDisplay(mode, input) {
   }
   render();
   document.querySelector(`[data-usage-display="${mode}"]`)?.focus();
+}
+
+const WINDOW_OPTIONS = [
+  ["always_on_top", "总是置顶"],
+  ["locked", "锁定窗口位置"],
+  ["mouse_penetrate", "鼠标穿透"],
+  ["allow_out_of_border", "允许超出屏幕边界"],
+  ["hide_on_fullscreen", "有程序全屏运行时隐藏主窗口"],
+  ["taskbar_overlay", "任务栏置顶模式"],
+];
+
+function renderWindowOptionsControl() {
+  const box = el("div", "window-options-control");
+  const head = el("div", "window-options-head");
+  head.append(
+    el("strong", null, "状态条选项"),
+    el("span", null, "开启鼠标穿透后可在此随时关闭"),
+  );
+  const grid = el("div", "window-options-grid");
+  for (const [key, label] of WINDOW_OPTIONS) {
+    const item = el("label", "window-option-item");
+    const checkbox = el("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = Boolean(widgetPreferences[key]);
+    checkbox.addEventListener("change", () => {
+      void setWindowOption(key, checkbox.checked, checkbox);
+    });
+    item.append(checkbox, el("span", null, label));
+    grid.append(item);
+  }
+  box.append(head, grid);
+  return box;
+}
+
+async function setWindowOption(option, enabled, checkbox) {
+  try {
+    applyWidgetPreferences(await invoke("set_window_option", { option, enabled }));
+  } catch (error) {
+    checkbox.checked = !enabled;
+    checkbox.title = `Could not update option: ${error}`;
+  }
 }
 
 function providerStatus(provider, visible) {
