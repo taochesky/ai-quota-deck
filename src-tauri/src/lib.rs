@@ -218,6 +218,26 @@ fn set_usage_display(
 }
 
 #[tauri::command]
+fn set_window_option(
+    app: AppHandle,
+    state: State<'_, widget::WidgetState>,
+    option: String,
+    enabled: bool,
+) -> Result<widget::WidgetPreferences, String> {
+    let preferences = match option.as_str() {
+        "always_on_top" => widget::set_always_on_top(&app, &state, enabled)?,
+        "locked" => widget::set_locked(&app, &state, enabled)?,
+        "mouse_penetrate" => widget::set_mouse_penetrate(&app, &state, enabled)?,
+        "allow_out_of_border" => widget::set_allow_out_of_border(&app, &state, enabled)?,
+        "hide_on_fullscreen" => widget::set_hide_on_fullscreen(&app, &state, enabled)?,
+        "taskbar_overlay" => widget::set_taskbar_overlay(&app, &state, enabled)?,
+        _ => return Err(format!("unknown window option: {option}")),
+    };
+    sync_widget_menu(&app, &preferences);
+    Ok(preferences)
+}
+
+#[tauri::command]
 fn start_widget_drag(
     window: WebviewWindow,
     state: State<'_, widget::WidgetState>,
@@ -624,6 +644,7 @@ pub fn run() {
             set_taskbar_overlay,
             set_provider_hidden,
             set_usage_display,
+            set_window_option,
             open_dashboard,
             show_widget_context_menu
         ])
